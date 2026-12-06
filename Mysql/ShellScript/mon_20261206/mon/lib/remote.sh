@@ -23,6 +23,7 @@ ssh_opts_for() {
   printf '%s\n' -o "ConnectTimeout=$SSH_CONNECT_TIMEOUT" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
   [[ -z $SSH_PASS ]] && printf '%s\n' -o BatchMode=yes
+  [[ $SSH_LEGACY_OPTS == 1 ]] || return 0
   case $1 in
     4|5) printf '%s\n' \
       -o KexAlgorithms=+diffie-hellman-group1-sha1,diffie-hellman-group14-sha1 \

@@ -34,4 +34,11 @@ assert_eq "" "$(lock_episodes h 1240 </dev/null)" "no waits closes all"
 printf '%s\t%s\t%s\t%s\t%s\t%s\n' 1000 h1 sys_down CRITICAL fire 'line1\nit'"'"'s' > "$MON_STATE_DIR/pending_alerts.tsv"
 p=$(sql_pending_alerts)
 assert_contains "$p" "INSERT INTO alert_log (ts,hostname,rule,severity,kind,message) VALUES (FROM_UNIXTIME(1000),'h1','sys_down','CRITICAL','fire','line1\\nit\\'s');" "pending -> alert_log SQL"
+
+# 저장소 문자셋 utf8mb4 고정 (5.5 클라이언트·서버 기본값 latin1이면 한글 알람이 깨짐)
+fake=$(mktemp -d)
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\n' "$fake" > "$fake/mysql"; chmod +x "$fake/mysql"
+PATH="$fake:$PATH" repo_exec <<<"SELECT 1"
+assert_eq 1 "$(grep -c -- '--default-character-set=utf8mb4$' "$fake/args")" "repo charset utf8mb4"
+rm -rf "$fake"
 finish

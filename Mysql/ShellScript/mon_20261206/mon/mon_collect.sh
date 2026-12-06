@@ -12,6 +12,7 @@ ge() { [[ $1 != NULL && -n $1 ]] && awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >=
 
 STATUS_COLS=(uptime threads_connected threads_running max_connections max_used_connections aborted_connects
   questions slow_queries table_locks_waited table_locks_immediate key_reads key_read_requests created_tmp_disk_tables)
+declare -A M  # 호스트별 수집 결과. bash 4.1(CentOS 6)은 함수 안에서 전역 선언을 못 해서 여기서 선언
 DELTA_COLS=(questions slow_queries table_locks_waited key_reads key_read_requests)
 
 collect_os() {
@@ -161,7 +162,7 @@ check_mode() {
   else echo "[NG] ssh ($SSH_USER, os_version=$osver): $(tail -1 <<<"$raw")"; fail=1; fi
   if db_collect "$ip" "$port"; then
     echo "[OK] mysql ($MON_DB_USER)"
-    grants=$(MYSQL_PWD="$MON_DB_PASS" mysql -h"$ip" -P"$port" -u"$MON_DB_USER" --ssl-mode=DISABLED \
+    grants=$(MYSQL_PWD="$MON_DB_PASS" mysql -h"$ip" -P"$port" -u"$MON_DB_USER" $MYSQL_SSL_OPT \
       --connect-timeout="$MYSQL_CONNECT_TIMEOUT" -N -B -e "SHOW GRANTS" 2>/dev/null)
     if grep -qE 'PROCESS|ALL PRIVILEGES' <<<"$grants"; then echo "[OK] PROCESS 권한"
     else echo "[NG] PROCESS 권한 없음 (SHOW FULL PROCESSLIST에 다른 세션이 보이지 않음)"; fail=1; fi
@@ -192,7 +193,6 @@ main() {
 
   local start hosts n=0 id host ip port osver lv
   start=$(date +%s)
-  declare -gA M=()
   REPO_FAILED=0
   if hosts=$(repo_exec <<<"SELECT id,hostname,host_ip,port,os_version FROM hosts WHERE enabled=1"); then
     printf '%s\n' "$hosts" > "$MON_STATE_DIR/hosts.cache"

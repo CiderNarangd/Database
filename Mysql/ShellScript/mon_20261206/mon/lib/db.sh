@@ -8,7 +8,7 @@ db_collect() {
   local ip=$1 port=$2 errf rc
   errf=$(mktemp)
   DB_OUT=$(MYSQL_PWD="$MON_DB_PASS" timeout "$REMOTE_TIMEOUT" mysql -h"$ip" -P"$port" -u"$MON_DB_USER" \
-    --ssl-mode=DISABLED --connect-timeout="$MYSQL_CONNECT_TIMEOUT" -N -B \
+    $MYSQL_SSL_OPT --default-character-set=utf8 --connect-timeout="$MYSQL_CONNECT_TIMEOUT" -N -B \
     -e "SHOW GLOBAL STATUS; SHOW GLOBAL VARIABLES WHERE Variable_name='max_connections'; SELECT '@@PL'; SHOW FULL PROCESSLIST" 2>"$errf")
   rc=$?
   DB_ERR=$(grep -v 'Using a password' "$errf")
@@ -43,14 +43,14 @@ lock_wait_summary() {
 }
 
 lock_waits() {
-  LC_ALL=C.UTF-8 awk -F'\t' -v re="$LOCK_STATE_RE" -v min="$1" -v OFS='\t' \
+  LC_ALL=en_US.UTF-8 awk -F'\t' -v re="$LOCK_STATE_RE" -v min="$1" -v OFS='\t' \
     '$7 ~ re && $6 >= min { print $1, $2, $4, $6, $7, substr($8, 1, 300) }'
 }
 
 lock_holder_candidates() {
   local db=$1 wait=$2 pl
   pl=$(cat)
-  LC_ALL=C.UTF-8 awk -F'\t' -v re="$LOCK_STATE_RE" -v db="$db" -v me="$MON_DB_USER" -v OFS='\t' \
+  LC_ALL=en_US.UTF-8 awk -F'\t' -v re="$LOCK_STATE_RE" -v db="$db" -v me="$MON_DB_USER" -v OFS='\t' \
     '$4 == db && $5 != "Sleep" && $7 !~ re && $2 != me && $6 > best { best = $6; row = "running" OFS $1 OFS $2 OFS $6 OFS $7 OFS substr($8, 1, 300) }
      END { if (row != "") print row }' <<<"$pl"
   awk -F'\t' -v db="$db" -v w="$wait" -v OFS='\t' \

@@ -10,6 +10,7 @@
 - 랩(개인 VirtualBox)에서 개발하고 검증했다. 랩 구성은 다음과 같다.
   - 수집 호스트: Manager 192.168.56.51 (Rocky 9, MySQL 8.4)
   - 대상: orcl-19c-rman 192.168.56.199 (OEL 7.9, MySQL 5.5.44)
+- 사내 배포: region 4곳(북미·대만·태국·한국), **대만부터**. 사내 수집 호스트는 **CentOS 6.9 + MySQL 5.5**로 가정한다. 대만 DB 문자셋은 Big5.
 
 ## 2. 확정된 설계 결정 (사용자와 합의됨 — 바꾸려면 사용자에게 먼저 확인)
 
@@ -23,7 +24,8 @@
 | 엔진 | 대상은 **MyISAM**. 락 감지는 PROCESSLIST State `Waiting for table level lock` / `Waiting for table metadata lock` | InnoDB용 INNODB_LOCK_WAITS는 MyISAM 테이블 락을 못 잡음 |
 | 대상 부하 | `SHOW GLOBAL STATUS/VARIABLES`, `SHOW FULL PROCESSLIST`만 사용. 테이블 SELECT와 information_schema.TABLES 금지 | MyISAM 테이블 락 유발 방지 |
 | OS 메트릭 | ssh 1회로 `cat /proc/stat /proc/meminfo /proc/loadavg; df -P -l -x tmpfs -x devtmpfs -x iso9660`만 실행하고 계산은 수집 호스트에서 | 구 OS의 bash·awk 차이를 피함 |
-| CentOS 4/5 | `hosts.os_version`이 4나 5인 호스트에만 ssh 구 알고리즘 옵션 추가. 수집 호스트는 `update-crypto-policies --set DEFAULT:SHA1` | 최신 호스트의 보안 수준은 낮추지 않음 |
+| CentOS 4/5 | `hosts.os_version`이 4나 5인 호스트에만 ssh 구 알고리즘 옵션 추가(`SSH_LEGACY_OPTS=1`일 때만). Rocky 9 수집 호스트는 `update-crypto-policies --set DEFAULT:SHA1` | 최신 호스트의 보안 수준은 낮추지 않음 |
+| 수집 호스트 호환 (2026-12-07) | 사내 수집 호스트는 **CentOS 6.9 + MySQL 5.5**로 가정. 클라이언트 기능은 `mon_load_conf`에서 자동 감지: `MYSQL_SSL_OPT`(`--ssl-mode=DISABLED`를 실제로 받는지), `SSH_LEGACY_OPTS`(`ssh -G`로 OpenSSH 8.5+ 여부). 저장소 문자셋 utf8mb4, 대상 접속 문자셋 utf8 고정 | 사용자 지시. 랩(Rocky 9/8.4)과 사내 양쪽에서 같은 코드로 동작 |
 | 접속 오류 분류 | 1040 → 커넥션 포화 CRITICAL, 1045/1044/1130/2059 → 모니터링 계정 오류 WARNING, 나머지 → DB 다운 | monitor 계정은 SUPER가 없어서 포화 시 접속 불가. 포화를 DB 다운으로 오탐하지 않기 위함 |
 | 락 재알림 (A안) | 락 걸린 db나 보유 추정 세션(SIG)이 바뀌면 즉시. 같은 SIG에 새 대기 세션만 늘면 `LOCK_REALERT_SEC`(600초) 간격 | 커넥션 풀이 매 분 세션을 쌓아 알람이 매 분 반복되는 것 방지 |
 | Slack | 웹훅 URL이 비어 있으면 `logs/slack_outbox.log`에 기록. 실패하면 `state/slack_retry.tsv`로 재전송 | 사용자가 테스트할 때 URL을 직접 넣음 |
@@ -37,7 +39,7 @@ mon_collect.sh   main: flock → slack_retry_flush → hosts 조회(실패 시 s
                  collect_host: tcp_probe → (죽음) sys_down만 판정하고 return
                                → collect_os(ssh) → collect_db(mysql) → prev_save → 저장소 INSERT 1회
 mon_purge.sh     4개 테이블에서 RETENTION_DAYS가 지난 행을 PURGE_BATCH 건씩 DELETE
-lib/common.sh    mon_load_conf, now_epoch(MON_NOW 우선, 테스트용), fmt_ts, log, prev_save/prev_get
+lib/common.sh    mon_load_conf(+클라이언트 감지 mysql_ssl_opt/ssh_legacy_ok), now_epoch(MON_NOW 우선, 테스트용), fmt_ts, log, prev_save/prev_get
 lib/remote.sh    tcp_probe/classify_tcp/os_alive, ssh_opts_for, ssh_collect, split_section
 lib/os_parse.sh  cpu_pct, mem_stats, load_stats, disk_rows (순수 함수)
 lib/db.sh        db_collect(전역 DB_OUT/DB_ERR), classify_mysql_error, status_get, counter_delta, per_min,
@@ -65,23 +67,27 @@ lib/store.sh     METRIC_COLS(32개, schema 순서와 같음), sql_val/sql_val_b,
 - `REPO_HOST=localhost`면 mysql이 유닉스 소켓을 써서 `REPO_PORT`가 무시된다. 저장소 장애를 흉내 낼 때는 `REPO_HOST=127.0.0.1 REPO_PORT=3399`로 한다.
 - `mysql --force`는 문장 오류가 있어도 종료 코드가 0이다. 오류는 stderr의 `^ERROR`로 판정한다.
 - `mysql -B` 출력은 이미 `\t \n \\`로 이스케이프되어 있다. 이 값은 `sql_val_b`(작은따옴표만 처리)로 넣고, `sql_val`로 넣으면 이중 이스케이프된다.
-- cron은 C 로케일일 수 있어서 awk `substr`가 UTF-8을 바이트 단위로 자른다. 그래서 `lock_waits` 등에서 `LC_ALL=C.UTF-8`을 고정했다.
+- cron은 C 로케일일 수 있어서 awk `substr`가 UTF-8을 바이트 단위로 자른다. 그래서 `lock_waits` 등에서 `LC_ALL=en_US.UTF-8`을 고정했다(`C.UTF-8`은 CentOS 6 glibc 2.12에 없음).
+- **CentOS 6 호환 함정 (bash 4.1·MySQL 5.5.62로 실제 재현)**: ① `declare -g`는 bash 4.2+ ② 큰따옴표 안 `"${s//\'/\\\'}"`는 bash 4.1에서 역슬래시가 하나 더 남는다 → 대입문으로 치환 후 출력 ③ mysql 5.5.49+ 클라이언트는 `--ssl-mode`가 있지만 `REQUIRED`만 받는다(옵션 이름으로 감지하면 안 됨) ④ 5.5 클라이언트는 로케일로 문자셋을 정해서 cron(C 로케일)에서는 latin1 → `--default-character-set` 고정. `tests/test_compat.sh`가 ①②와 C.UTF-8을 점검한다.
+- CentOS 6 환경 재현: bash 4.1은 ftp.gnu.org 소스 빌드, MySQL 5.5는 `mysql-5.5.62-linux-glibc2.12-x86_64.tar.gz`(Rocky 9에서 `ncurses-compat-libs` 필요)를 로컬 3355 포트로 띄워 `PATH`와 `LC_ALL=C`로 실행했다.
 - bash `local a=$1 b="...$a..."`처럼 한 줄에 쓰면 `$a`가 비어 있다(모든 값을 먼저 확장한 뒤 할당). 선언을 두 줄로 나눈다.
 - 호스트 루프는 fd 3으로 읽는다. 그렇지 않으면 ssh와 mysql이 stdin의 호스트 목록을 먹는다.
 - `$(...)` 안에서 함수를 부르면 전역 변수가 사라진다. 그래서 `db_collect`와 `lock_detail`은 직접 호출해서 전역에 결과를 담는다.
 - **랩 VM에서 vCPU 전체 부하(`yes` × nproc)나 대용량 `fallocate`를 쓰면 VM이 멈췄다(2회).** 알람 검증은 임계치를 낮춰서 한다. 사내 서버에는 부하 테스트를 절대 하지 않는다.
 - 랩 rman VM의 `/proc/stat` CPU 집계가 들쭉날쭉했다(TSC firmware bug). CPU 사용률 정확도는 단위 테스트로 검증했다.
 
-## 6. 현재 상태 (2026-12-06 기준)
+## 6. 현재 상태 (2026-12-07 기준)
 
 - 계획 9개 Task 완료. 최종 코드 리뷰의 Critical·Important 항목(C1, C2, I1~I5) 모두 수정 완료, 테스트 전체 통과.
 - 랩에서 검증한 시나리오: DB 다운, 락 대기(A안 포함), 커넥션 80%와 1040, 슬로우 쿼리, 디스크 격상, 메모리, CPU, ssh 오류, iptables 차단, **실제 전원 OFF**. 모두 알람과 복구 정상.
 - 랩 Manager에서 cron 운영 중.
+- 2026-12-07: CentOS 6.9 + MySQL 5.5 수집 호스트 호환 수정(5절 "CentOS 6 호환 함정"). bash 4.1 + mysql 5.5.62(클라이언트·저장소·대상) + C 로케일로 단위 테스트(bash 4.1/5.1 모두 155개 통과), it_schema/it_store/it_purge, mon_collect 전체(락 한글 알람 포함)를 검증했다. **실제 CentOS 6의 OpenSSH 5.3, curl(Slack TLS), sshpass는 검증하지 못했다.**
+- 배포 대상 region은 북미·대만·태국·한국 4곳이고 **대만부터 적용**한다. 대만 DB는 Big5다. 2026-12-07에 Big5 서버(5.5.62)로 확인한 결과, 앱이 big5로 접속하면 PROCESSLIST Info가 utf8로 정상 변환되어 코드 수정이 필요 없었다. 앱이 latin1로 접속하면서 Big5 바이트를 보내면 쿼리 텍스트가 깨진다(UTF-8로는 유효해서 저장·Slack은 정상). 이 경우 utf8→latin1→big5로 복원할 수 있음을 확인했고, 필요하면 호스트별 옵션을 추가한다(미구현, 대만 서버 확인 후 결정).
 
-### 사내 배포 체크리스트 (아직 안 함)
-1. 수집 호스트에 bash, mysql 8.x 클라이언트, curl, sshpass 설치 확인. `mon` 스키마 생성(`schema.sql`)
+### 사내 배포 체크리스트 (아직 안 함. 명령과 확인 기준은 README 9절)
+1. 수집 호스트(CentOS 6.9 가정)에 bash, mysql 클라이언트(5.5 가능), curl, sshpass(EPEL) 설치 확인(README 2절). `mon` 스키마 생성(`schema.sql`)
 2. `mon.conf` 수정: REPO_*, MON_DB_*, SSH_USER/SSH_PASS(사내 공통 계정, root 불필요), SLACK_WEBHOOK_URL
-3. `sudo update-crypto-policies --set DEFAULT:SHA1` (CentOS 4/5 대상이 있을 때)
+3. `sudo update-crypto-policies --set DEFAULT:SHA1` (CentOS 4/5 대상이 있고 수집 호스트가 Rocky 9일 때만. CentOS 6은 불필요)
 4. 대상마다 monitor 계정 생성(README 3-1)
 5. **OS 버전별(4.5, 5.x, 6.9)로 한 대씩 `./mon_collect.sh --check IP 3306 <OS>`**. CentOS 4/5 호환성은 랩에서 검증하지 못했다. 특히 RHEL9가 1024비트 RSA 호스트키를 거부할 수 있다
 6. `mon.hosts` INSERT, cron 등록(README 2절)

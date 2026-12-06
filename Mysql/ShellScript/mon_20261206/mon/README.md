@@ -20,7 +20,16 @@ MySQL 5.5 서버(구버전 OS, MyISAM)를 대상으로 하는 **에이전트 없
 
 ## 2. 설치 (새 수집 호스트)
 
-수집 호스트에는 bash, mysql 클라이언트(8.x), curl, sshpass, flock이 필요하다.
+수집 호스트에는 bash 4.1+, mysql 클라이언트(5.5 또는 8.x), curl, sshpass, flock이 필요하다.
+수집 호스트가 **CentOS 6.9 + MySQL 5.5**여도 그대로 동작한다(bash 4.1, mysql 5.5.62 클라이언트·서버, C 로케일로 검증).
+mysql 클라이언트 종류(`--ssl-mode` 지원 여부)와 ssh 버전은 실행할 때 자동으로 감지한다(5절 `MYSQL_SSL_OPT`, `SSH_LEGACY_OPTS`).
+
+CentOS 6.9 수집 호스트에서 없는 패키지 설치 (CentOS 6은 EOL이라 yum 저장소를 vault.centos.org로 바꿔야 할 수 있음):
+```bash
+rpm -q curl util-linux-ng || yum install -y curl util-linux-ng   # flock은 util-linux-ng에 포함
+rpm -q sshpass || { yum install -y epel-release && yum install -y sshpass; }   # sshpass는 EPEL
+curl -sS -o /dev/null -w '%{http_code}\n' https://hooks.slack.com   # Slack은 TLS 1.2 필요. 응답 코드가 나오면 OK
+```
 
 ```bash
 # 1) 저장소 스키마
@@ -29,7 +38,8 @@ mysql -uroot -p -D mon < schema.sql
 
 # 2) mon.conf 수정: REPO_*, MON_DB_*, SSH_*, SLACK_WEBHOOK_URL
 
-# 3) CentOS 4/5 대상이 있으면 ssh 구 알고리즘 허용 (Rocky/RHEL 9 수집 호스트)
+# 3) CentOS 4/5 대상이 있고 수집 호스트가 Rocky/RHEL 9일 때만: ssh 구 알고리즘 허용
+#    (CentOS 6 수집 호스트는 구 알고리즘을 기본 지원하므로 불필요. 이 명령도 없음)
 sudo update-crypto-policies --set DEFAULT:SHA1
 
 # 4) cron 등록
@@ -43,7 +53,7 @@ crontab -e
 ### 3-1. 대상 MySQL에 모니터링 계정 생성
 
 사내 5.5 계정은 `old_passwords`(16자리 해시)를 쓰는데, 8.x 클라이언트로는 이런 계정에 접속할 수 없다(ERROR 2059).
-모니터링 계정만 새 해시로 만든다. 세션 변수만 바꾸므로 서버 설정과 기존 계정에는 영향이 없다.
+모니터링 계정만 새 해시로 만든다(수집 호스트가 5.5 클라이언트면 2059는 없지만, PROCESS 권한만 주려고 계정은 똑같이 만든다). 세션 변수만 바꾸므로 서버 설정과 기존 계정에는 영향이 없다.
 
 ```sql
 SET SESSION old_passwords=0;
@@ -123,6 +133,8 @@ Slack:
 | `DISK_WARN_PCT` / `DISK_CRIT_PCT` | 85 / 95 | |
 | `COLLECT_OVERRUN_SEC` / `COLLECT_OVERRUN_CONSEC` | 55 / 3 | |
 | `RETENTION_DAYS` / `PURGE_BATCH` | 14 / 10000 | |
+| `MYSQL_SSL_OPT` | 자동 감지 | mysql 클라이언트가 `--ssl-mode=DISABLED`를 받으면(5.7.11+) 그 값, 아니면(5.5) 빈 값 |
+| `SSH_LEGACY_OPTS` | 자동 감지 | 1이면 CentOS 4/5 대상에 ssh 구 알고리즘 옵션을 붙임(OpenSSH 8.5+ 수집 호스트). CentOS 6 수집 호스트는 0 |
 
 ## 6. 메트릭 조회
 
@@ -178,3 +190,73 @@ bash tests/run_unit.sh          # 단위 테스트 (네트워크 불필요)
 bash tests/it_collect.sh        # 통합 테스트 (랩 192.168.56.199 + 저장소 mon_test 스키마 필요)
 ```
 통합 테스트(`tests/it_*.sh`)는 운영 `mon` 스키마 대신 `mon_test`를 쓴다.
+`tests/test_compat.sh`는 CentOS 6(bash 4.1, glibc 2.12, MySQL 5.5)에서 깨지는 문법이 없는지 점검한다.
+`tests/it_*.sh`에는 랩 IP(192.168.56.199, .250)와 랩 계정이 들어 있다. 사내에서 돌리려면 사내 테스트 서버로 바꿔야 한다.
+특히 `it_db.sh`는 대상에 root로 접속해 MySQL 사용자를 만들고 지우므로 **운영 대상에서는 실행하지 않는다**. `run_unit.sh`는 `it_*.sh`를 실행하지 않는다.
+
+## 9. 사내 첫 적용 절차 (대만 region부터)
+
+대상 region은 북미·대만·태국·한국이고 대만부터 적용한다. 수집 호스트는 CentOS 6.9 + MySQL 5.5로 가정한다.
+조회만 하는 단계부터 진행하고, 각 단계에서 이상이 있으면 멈춘다.
+
+```bash
+# 0) 랩에서 묶어 옮긴 뒤 원하는 위치에 푼다 (state/, logs/는 비어 있음)
+tar xzf mon_*.tgz && cd mon
+
+# 1) 단위 테스트 (서버 접속 없음) — 7개 파일 모두 fail=0
+bash --version | head -1
+bash tests/run_unit.sh
+
+# 2) 패키지 — 없으면 2절의 yum 명령으로 설치. curl은 숫자 코드가 나오면 OK(TLS 1.2)
+mysql --version; rpm -q curl sshpass util-linux-ng
+curl -sS -o /dev/null -w '%{http_code}\n' https://hooks.slack.com
+
+# 3) mon.conf 수정: REPO_*, MON_DB_PASS, SSH_USER/SSH_PASS. SLACK_WEBHOOK_URL은 아직 비워 둔다
+#    저장소 스키마 생성 후 5개 테이블이 utf8mb4인지 확인
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS mon"
+mysql -uroot -p -D mon < schema.sql
+mysql -uroot -p -e "SELECT table_name, table_collation FROM information_schema.tables WHERE table_schema='mon'"
+
+# 4) 대상 1대: monitor 계정 생성(3-1) 후 점검 — [OK] 5줄, 2~3초 이내
+time ./mon_collect.sh --check <대상IP> 3306 6
+
+# 5) OS 버전별 1대씩 (CentOS 4/5 + OpenSSH 5.3 조합은 미검증 — 가장 불확실)
+./mon_collect.sh --check <CentOS5 IP> 3306 5
+./mon_collect.sh --check <CentOS4 IP> 3306 4
+#    [NG] ssh면 원인 확인용:  ssh -v <계정>@<IP> exit 2>&1 | tail -20
+```
+
+```sql
+-- 6) 1~2대만 등록
+INSERT INTO mon.hosts (hostname, host_ip, port, os_version) VALUES ('<이름>', '<IP>', 3306, 6);
+```
+
+```bash
+# 6) 수동 실행 2회 → run done ... repo_failed=0, repo_errors.log 없음
+./mon_collect.sh; sleep 60; ./mon_collect.sh
+tail logs/mon_collect.log; cat logs/repo_errors.log 2>/dev/null
+#    mon.metrics: os_up/ssh_ok/db_up=1, 두 번째 행부터 cpu_used_pct·questions_delta 값 있음
+
+# 7) 알람 확인 (부하 금지, 임계치만 낮춤) → outbox에 WARNING, 다음 실행에 [복구]. 한글이 깨지지 않는지 확인
+CONN_PCT=0 CONN_CONSEC=1 ./mon_collect.sh; cat logs/slack_outbox.log
+./mon_collect.sh
+
+# 8) SLACK_WEBHOOK_URL 입력 후 7) 재실행해 Slack 수신 확인 → cron 등록(2절) → 나머지 대상은 4)와 hosts INSERT 반복
+```
+
+### 9-1. 대만 Big5 확인
+
+숫자 메트릭은 문자셋과 무관하다. 락 알람의 쿼리 텍스트만 영향을 받는다. 대상 서버에서 확인한다.
+
+```sql
+SHOW VARIABLES LIKE 'character_set%';
+SHOW FULL PROCESSLIST;   -- 평소 쓰는 툴에서 쿼리 안의 중국어가 정상으로 보이는지
+```
+
+| 앱 접속 방식 | 결과 |
+|---|---|
+| Big5로 접속 선언(`SET NAMES big5`, JDBC `characterEncoding=Big5` 등) | MySQL이 UTF-8로 변환해 줘서 Slack·`lock_events`에 중국어가 정상 표시된다. 할 일 없음 |
+| latin1(기본값)로 접속하면서 Big5 바이트를 보냄 | 쿼리 텍스트가 `¥xÆW´ú¸Õ`처럼 깨진다. 수집·저장·Slack 전송은 정상. 복원 옵션이 필요하면 요청(미구현) |
+
+태국(TIS-620)과 한국(EUC-KR)도 같은 방식이다.
+

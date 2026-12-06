@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS hosts (
   os_version  TINYINT NOT NULL,
   enabled     TINYINT NOT NULL DEFAULT 1,
   UNIQUE KEY uk_hostname (hostname)
-);
+) DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS metrics (
   id                        BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS metrics (
   swap_used_mb              INT NULL,
   KEY idx_host_ts (host_id, ts),
   KEY idx_ts (ts)
-);
+) DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS os_disk (
   id        BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS os_disk (
   used_pct  TINYINT NULL,
   KEY idx_host_ts (host_id, ts),
   KEY idx_ts (ts)
-);
+) DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS lock_events (
   id            BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS lock_events (
   holder_guess  TEXT NULL,
   UNIQUE KEY uk_episode (host_id, pl_id, first_seen),
   KEY idx_last_seen (last_seen)
-);
+) DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS alert_log (
   id        BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -87,4 +87,4 @@ CREATE TABLE IF NOT EXISTS alert_log (
   kind      VARCHAR(10) NOT NULL,
   message   TEXT NOT NULL,
   KEY idx_ts (ts)
-);
+) DEFAULT CHARSET=utf8mb4;

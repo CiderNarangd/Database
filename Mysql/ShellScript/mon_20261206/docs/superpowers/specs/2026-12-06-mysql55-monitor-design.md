@@ -210,6 +210,14 @@ ssh 접속은 수집 주기당 대상마다 1회만 한다. 대상에서는 `cat
 - **사전 점검 모드**: `mon_collect.sh --check <host>`는 TCP 22/3306, ssh, MySQL 접속, 권한을 단계별로 확인하고 결과만 출력한다. 저장하거나 알람을 보내지 않는다.
 - **검증 한계**: 랩에는 OEL 7.9만 있어서 CentOS 4/5 호환성은 랩에서 검증할 수 없다. 사내에 배포하기 전에 OS 버전별로 한 대씩 `--check`로 확인한다.
 
+### 6.x 수집 호스트 호환 (2026-12-07 추가)
+
+- 사내 수집 호스트는 CentOS 6.9 + MySQL 5.5다(사용자 확인). 같은 코드가 랩(Rocky 9, 8.4)과 사내에서 모두 동작해야 한다.
+- 클라이언트 차이는 설정 로드 시 자동 감지한다: `MYSQL_SSL_OPT`(`--ssl-mode=DISABLED`를 받는 클라이언트인지), `SSH_LEGACY_OPTS`(OpenSSH 8.5+인지). 둘 다 `mon.conf`·환경변수로 덮어쓸 수 있다.
+- 문자셋: 저장소 접속 utf8mb4, 대상 접속 utf8로 고정한다(5.5 클라이언트는 로케일을 따르므로 cron에서 latin1이 됨). 스키마는 `DEFAULT CHARSET=utf8mb4`.
+- 5.5 클라이언트는 old_passwords 계정에도 접속되지만, PROCESS 권한만 가진 `monitor` 계정은 그대로 쓴다.
+- 대만(Big5) 대상: 앱이 big5로 접속하면 PROCESSLIST Info가 utf8로 변환되어 문제없다. latin1로 접속해 Big5 바이트를 보내는 앱은 쿼리 텍스트가 깨진다(수집에는 영향 없음, 복원 옵션은 보류).
+
 ## 7. 랩 검증 시나리오
 
 | 알람 | 재현 방법 (orcl-19c-rman) |

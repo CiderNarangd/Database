@@ -36,5 +36,15 @@ assert_eq NULL "$(per_min 5 0)" "per_min zero elapsed"
 # I1: multibyte info is cut by characters, not bytes
 long=$(printf '가%.0s' $(seq 400))
 row=$(printf '1\tapp\th:1\tshop\tQuery\t40\tWaiting for table level lock\t%s' "$long")
-assert_eq 300 "$(LC_ALL=C lock_waits 30 <<<"$row" | cut -f6 | LC_ALL=C.UTF-8 awk '{print length($0)}')" "info truncated to 300 chars"
+assert_eq 300 "$(LC_ALL=C lock_waits 30 <<<"$row" | cut -f6 | LC_ALL=en_US.UTF-8 awk '{print length($0)}')" "info truncated to 300 chars"
+
+# 수집 호스트 클라이언트 호환: --ssl-mode는 MYSQL_SSL_OPT로만, 문자셋은 utf8 고정(5.5 클라이언트 기본값 latin1)
+fake=$(mktemp -d)
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\n' "$fake" > "$fake/mysql"; chmod +x "$fake/mysql"
+REMOTE_TIMEOUT=5 MYSQL_CONNECT_TIMEOUT=5 MYSQL_SSL_OPT= PATH="$fake:$PATH" db_collect 1.2.3.4 3306
+assert_eq "" "$(grep -- --ssl-mode "$fake/args")" "no --ssl-mode for 5.5 client"
+assert_eq 1 "$(grep -c -- '--default-character-set=utf8$' "$fake/args")" "target charset utf8"
+REMOTE_TIMEOUT=5 MYSQL_CONNECT_TIMEOUT=5 MYSQL_SSL_OPT=--ssl-mode=DISABLED PATH="$fake:$PATH" db_collect 1.2.3.4 3306
+assert_eq 1 "$(grep -c -- '--ssl-mode=DISABLED' "$fake/args")" "--ssl-mode for 8.x client"
+rm -rf "$fake"
 finish

@@ -9,7 +9,8 @@ METRIC_COLS=(os_up ssh_ok db_up uptime threads_connected threads_running max_con
 sql_val() {
   [[ -z $1 || $1 == NULL ]] && { echo NULL; return; }
   local s=${1//\\/\\\\}
-  echo "'${s//\'/\\\'}'"
+  s=${s//\'/\\\'}
+  echo "'$s'"
 }
 
 # mysql -B 출력과 pending_alerts.tsv는 이미 MySQL 이스케이프(\\ \n \t) 상태다. 작은따옴표만 처리하고,
@@ -19,7 +20,8 @@ sql_val_b() {
   local s=$1 tail
   tail=${s##*[!\\]}; [[ $s =~ ^\\+$ ]] && tail=$s
   (( ${#tail} % 2 )) && s=${s%\\}
-  echo "'${s//\'/\\\'}'"
+  s=${s//\'/\\\'}
+  echo "'$s'"
 }
 
 sql_metrics() {
@@ -74,7 +76,7 @@ repo_exec() {
   local errf rc
   errf=$(mktemp)
   MYSQL_PWD="$REPO_PASS" timeout "$REPO_TIMEOUT" mysql -h"$REPO_HOST" -P"$REPO_PORT" -u"$REPO_USER" -D"$REPO_DB" \
-    --connect-timeout="$MYSQL_CONNECT_TIMEOUT" --force -N -B 2>"$errf"
+    --default-character-set=utf8mb4 --connect-timeout="$MYSQL_CONNECT_TIMEOUT" --force -N -B 2>"$errf"
   rc=$?
   # --force는 문장 오류가 있어도 0으로 끝나므로 stderr로 판정한다.
   if (( rc != 0 )) || grep -q '^ERROR' "$errf"; then
