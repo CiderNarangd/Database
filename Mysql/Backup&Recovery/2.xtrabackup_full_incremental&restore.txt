@@ -112,6 +112,8 @@ incremental backup은 커밋되지 않은것은 rollback 시키지 않음.
 여전히 진행중일수도 있고, Incremental Merge가 아직 남아있으므로 Rollback 수행x
 최종 Prepare시 Rollback 수행
 
+* apply-log-only -> redo만 수행하고 undo는 스킵
+
 --> 다음 증분백업시 merge하기 위해서임
 --> full backup만 복원시 prepare
 	full + incre_1 + incre_2 
@@ -121,6 +123,8 @@ incremental backup은 커밋되지 않은것은 rollback 시키지 않음.
 	
 
 // Incremental Backup 1 Merge
+
+$ xtrabackup --prepare --apply-log-only --target-dir=/u01/mysql/${HOST_NAME}/BACKUP/${DATE}
 
 $ xtrabackup \
     --prepare \
@@ -133,6 +137,15 @@ $ xtrabackup \
 
 
 // Incremental Backup 2 merge
+
+$ xtrabackup --prepare --apply-log-only --target-dir=/u01/mysql/${HOST_NAME}/BACKUP/${DATE}
+
+$ xtrabackup \
+    --prepare \
+    --apply-log-only \
+    --parallel=4 \
+    --target-dir=/u01/mysql/${HOST_NAME}/BACKUP/${DATE} \
+    --incremental-dir=/u01/mysql/${HOST_NAME}/BACKUP/INC_1_${DATE}
 
 $ xtrabackup \
     --prepare \

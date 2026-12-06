@@ -1,0 +1,8 @@
+10	app	10.0.0.5:5000	shop	Query	45	Waiting for table level lock	update orders set x=1
+11	app	10.0.0.5:5001	shop	Query	12	Waiting for table level lock	select * from orders
+12	app	10.0.0.6:6000	shop	Query	50	Sending data	select sleep(100) from orders
+13	app	10.0.0.6:6001	shop	Sleep	80	NULL	NULL
+14	app	10.0.0.6:6002	shop	Sleep	5	NULL	NULL
+15	monitor	192.168.56.51:4000	NULL	Query	0	NULL	SHOW FULL PROCESSLIST
+16	app	10.0.0.7:7000	other	Query	300	Sending data	select 1
+17	app	10.0.0.8:8000	shop	Query	40	Waiting for table metadata lock	alter table orders add c int

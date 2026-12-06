@@ -1,0 +1,5 @@
+Filesystem          1024-blocks     Used Available Capacity Mounted on
+/dev/mapper/ol-root    94320640 35651584  58669056      38% /
+devtmpfs                4000000        0   4000000       0% /dev
+tmpfs                   4000000     1000   3999000       1% /dev/shm
+/dev/sda1               1038336   200000    838336      20% /boot
